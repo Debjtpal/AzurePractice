@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-COPY app.py app2.py ingestion.py ./
+COPY app.py app2.py auth.py ingestion.py ./
 COPY Azure ./Azure
 
 EXPOSE 8000

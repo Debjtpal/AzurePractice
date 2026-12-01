@@ -1,1 +1,7 @@
 **/__pycache__/
+.data/
+.env
+__azurite_db_*.json
+__blobstorage__/
+__queuestorage__/
+__tablestorage__/

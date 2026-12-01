@@ -1,7 +1,8 @@
 # CSV medallion pipeline
 
-The API accepts a CSV at `POST /upload`. Azure Blob Storage stores all outputs
-in the `day2-demo` container as separate virtual folders (blob name prefixes):
+The API accepts a CSV at `POST /upload`. Compose starts Azurite and a local
+Cosmos DB emulator. Azure Blob Storage stores the source and derived files in
+the `day2-demo` container as separate virtual folders (blob name prefixes):
 
 ```text
 day2-demo/
@@ -22,9 +23,11 @@ After ingestion, Cosmos DB database `day2_lab` has one container per layer:
 properties inside `data`, for example `data.customer_id` and `data.amount`.
 The `metadata/<dataset>.json` file remains in Blob Storage.
 
-Run the API with `docker compose up --build` after starting Azurite. Browse
-`http://localhost:8000/docs` and use **POST /upload**. To rerun ingestion for an
-existing bronze file, run `python ingestion.py <filename.csv>` from the project
-root; set `AZURE_STORAGE_CONNECTION_STRING` if Azurite is not at its default
-local endpoint. Cosmos settings are `COSMOS_ENDPOINT`, `COSMOS_KEY`, and
-`COSMOS_DATABASE`; Compose points to the local Cosmos emulator on port 8081.
+Run `docker compose up --build`; Compose starts Azurite and Cosmos DB. Browse
+`http://localhost:8000/docs` and use **POST /upload** as an admin. Cosmos Data
+Explorer is at `http://localhost:1234`. To rerun ingestion for an existing
+bronze file from the project root, run `python ingestion.py <filename.csv>`;
+set `AZURE_STORAGE_CONNECTION_STRING` and `COSMOS_ENDPOINT`, `COSMOS_KEY`, and
+`COSMOS_DATABASE` if you use services outside the Compose defaults. The local
+Cosmos emulator is for development; configure an Azure Cosmos DB account for
+production.

@@ -1,16 +1,55 @@
 services:
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    ports:
+      - "10000:10000"
+    volumes:
+      - azurite-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:10000/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  cosmos:
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-latest
+    ports:
+      - "8081:8081"
+      - "8080:8080"
+      - "1234:1234"
+    volumes:
+      - cosmos-data:/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
   api:
     build:
       context: .
       dockerfile: Dockerfile
     image: sierra-day1-api:1.0
     environment:
-      AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://host.docker.internal:10000/devstoreaccount1;"
-      COSMOS_ENDPOINT: "http://host.docker.internal:8081"
-      COSMOS_KEY: "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw=="
-      COSMOS_DATABASE: "day2_lab"
+      RBAC_ADMIN_USERNAME: ${RBAC_ADMIN_USERNAME:-admin}
+      RBAC_ADMIN_PASSWORD: ${RBAC_ADMIN_PASSWORD:?Set RBAC_ADMIN_PASSWORD to a password of at least 12 characters}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a random value of at least 32 characters}
+      RBAC_DB_PATH: /data/users.sqlite3
+      AZURE_STORAGE_CONNECTION_STRING: "${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}"
+      COSMOS_ENDPOINT: "${COSMOS_ENDPOINT:-http://cosmos:8081}"
+      COSMOS_KEY: "${COSMOS_KEY:-C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==}"
+      COSMOS_DATABASE: "${COSMOS_DATABASE:-day2_lab}"
     ports:
       - "8000:8000"
+    volumes:
+      - rbac-data:/data
+    depends_on:
+      azurite:
+        condition: service_healthy
+      cosmos:
+        condition: service_healthy
 
   frontend:
     build:
@@ -21,3 +60,8 @@ services:
       - "8001:80"
     depends_on:
       - api
+
+volumes:
+  rbac-data:
+  azurite-data:
+  cosmos-data:

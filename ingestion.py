@@ -1,4 +1,4 @@
-"""Transform CSV blobs from bronze to silver and gold in Azurite."""
+"""Build medallion layers from a bronze blob and persist them to Blob and Cosmos DB."""
 
 from __future__ import annotations
 
@@ -24,8 +24,27 @@ def _safe_column_name(name: object) -> str:
     return value or "unnamed_column"
 
 
+def _unique_column_names(columns: list[object]) -> list[str]:
+    names = []
+    used = set()
+    for column in columns:
+        base = _safe_column_name(column)
+        candidate = base
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        names.append(candidate)
+        used.add(candidate)
+    return names
+
+
 def ingest_csv(blob_name: str, source_container: str = "day2-demo") -> dict:
-    """Read a bronze CSV blob, clean it, and persist silver, gold, and metadata."""
+    """Read a bronze CSV blob and write bronze, silver, and gold rows to Cosmos DB.
+
+    The original and derived CSV files plus processing metadata are also stored
+    as blobs in `source_container`.
+    """
     raw = download_blob(source_container, f"{BRONZE}/{PurePosixPath(blob_name).name}")
     try:
         bronze_frame = pd.read_csv(io.BytesIO(raw))
@@ -34,7 +53,7 @@ def ingest_csv(blob_name: str, source_container: str = "day2-demo") -> dict:
 
     bronze_rows = json.loads(bronze_frame.to_json(orient="records", date_format="iso"))
     frame = bronze_frame.copy()
-    frame.columns = [_safe_column_name(column) for column in frame.columns]
+    frame.columns = _unique_column_names(list(frame.columns))
     frame = frame.dropna(how="all").drop_duplicates().reset_index(drop=True)
     for column in frame.select_dtypes(include=["object", "string"]).columns:
         frame[column] = frame[column].map(lambda value: value.strip() if isinstance(value, str) else value)

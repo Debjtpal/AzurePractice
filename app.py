@@ -1,20 +1,32 @@
 from datetime import date, timedelta
+import sqlite3
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from Azure.azurite_crud import upload_blob
+from Azure.cosmos_crud import read_rows
+from auth import (
+    add_user,
+    authenticate,
+    create_token,
+    current_user,
+    initialize_users,
+    require_admin,
+    require_layer_access,
+)
 from ingestion import ingest_csv
 
 
 WEEKDAY_FACTORS = (0.92, 0.96, 1.0, 1.04, 1.12, 1.18, 0.9)
 
 app = FastAPI(
-    title="Sierra Academy Day 1 API",
+    title="Sierra Academy Medallion API",
     description=(
-        "A small API used to learn Docker foundations. The forecast endpoint "
-        "is an illustrative weekday calculation, not a trained-model prediction."
+        "Upload CSV data to build bronze, silver, and gold layers in Azure Blob "
+        "Storage and Cosmos DB. Layer reads use role-based access control. The "
+        "forecast endpoint is illustrative, not a trained-model prediction."
     ),
     version="1.0.0",
 )
@@ -54,16 +66,67 @@ class ForecastResponse(BaseModel):
     forecasts: list[DailyForecast]
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class UserCreateRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=256)
+    layers: list[Literal["bronze", "silver", "gold"]] = Field(min_length=1)
+
+
+@app.on_event("startup")
+def startup() -> None:
+    initialize_users()
+
+
 @app.get("/", response_model=MessageResponse, summary="Welcome")
 def root() -> MessageResponse:
     return MessageResponse(
-        message="The Day 1 API is running inside a container."
+        message="The Sierra Academy API is running."
     )
 
 
 @app.get("/health", response_model=HealthResponse, summary="Check API health")
 def health() -> HealthResponse:
     return HealthResponse(status="ok", service="sierra-day1-api")
+
+
+@app.post("/auth/token", summary="Sign in and receive a bearer token")
+def login(payload: LoginRequest) -> dict[str, str]:
+    user = authenticate(payload.username, payload.password)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    return {"access_token": create_token(user), "token_type": "bearer"}
+
+
+@app.post("/admin/users", status_code=201, summary="Create a layer-limited user")
+def create_user(
+    payload: UserCreateRequest,
+    admin: dict = Depends(require_admin),
+) -> dict:
+    try:
+        add_user(payload.username, payload.password, payload.layers)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Username already exists") from exc
+    return {"username": payload.username, "role": "user", "layers": sorted(set(payload.layers))}
+
+
+@app.get("/layers/{layer}", summary="Read documents from an authorized medallion layer")
+def get_layer(
+    layer: Literal["bronze", "silver", "gold"],
+    dataset: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: dict = Depends(current_user),
+) -> dict:
+    require_layer_access(layer, user)
+    try:
+        documents = read_rows(layer, dataset, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not read {layer} layer: {exc}") from exc
+    return {"layer": layer, "dataset": dataset, "count": len(documents), "items": documents}
 
 
 @app.post("/add", summary="Add two integers")
@@ -100,7 +163,7 @@ def forecast(payload: ForecastRequest) -> ForecastResponse:
 
 
 @app.post("/upload", summary="Upload and ingest a CSV")
-def upload_csv(file: UploadFile = File(...)) -> dict:
+def upload_csv(file: UploadFile = File(...), admin: dict = Depends(require_admin)) -> dict:
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Upload a file with a .csv extension")
     filename = file.filename.replace("\\", "/").split("/")[-1]
